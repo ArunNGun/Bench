@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   concentrationFromFill,
+  fillFromConcentration,
   formatDoseWithIu,
   isIuDosed,
   isSolution,
@@ -97,5 +98,25 @@ describe("isSolution", () => {
     // Absent means powder, which is what the rest of the library is.
     expect(isSolution({})).toBe(false);
     expect(isSolution(undefined)).toBe(false);
+    // Tablets are ready too, and are still not a solution to draw from.
+    expect(isSolution({ preparation: "tablet" })).toBe(false);
+  });
+});
+
+describe("fillFromConcentration", () => {
+  it("works the volume back from strength and concentration", () => {
+    // 2500 mg of testosterone at 250 mg/mL is the familiar 10 mL vial.
+    expect(fillFromConcentration(2500, 250)).toBe(10);
+    expect(fillFromConcentration(1200, 200)).toBe(6);
+  });
+
+  it("is the inverse of strengthFromConcentration", () => {
+    expect(strengthFromConcentration(250, fillFromConcentration(2500, 250))).toBe(2500);
+  });
+
+  it("suggests nothing when either number is missing", () => {
+    expect(fillFromConcentration(2500, 0)).toBeNaN();
+    expect(fillFromConcentration(0, 250)).toBeNaN();
+    expect(fillFromConcentration(2500, NaN)).toBeNaN();
   });
 });

@@ -227,10 +227,16 @@ const BLISTER_SLOTS = 10;
 export function VialGlyph({
   fraction,
   state,
+  premixed,
   className,
 }: {
   fraction: number;
   state: VialState;
+  /**
+   * Sold as a solution, so a sealed one is full of liquid rather than holding
+   * a cake. Without it every sealed testosterone vial was drawn as a powder.
+   */
+  premixed?: boolean;
   className?: string;
 }) {
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
@@ -256,7 +262,7 @@ export function VialGlyph({
       <path d="M 11 13 L 11 18 L 5 24 L 5 62 Q 5 65 8 65 L 24 65 Q 27 65 27 62 L 27 24 L 21 18 L 21 13 Z"
         fill="var(--glass)" stroke="var(--line)" strokeWidth={1.2} />
       {/* Contents */}
-      {onOrder ? null : state === "sealed" ? (
+      {onOrder ? null : state === "sealed" && !premixed ? (
         // Lyophilised cake sits as a plug in the bottom of the vial.
         <rect x={6.2} y={52} width={19.6} height={11} fill="var(--ink)" opacity={0.55} rx={1} />
       ) : (
@@ -392,14 +398,17 @@ export function ContainerGlyph({
   container,
   fraction,
   state,
+  premixed,
   className,
 }: {
   container: ContainerKind;
   fraction: number;
   state: VialState;
+  /** Only means anything to a vial. See `VialGlyph`. */
+  premixed?: boolean;
   className?: string;
 }) {
   if (container === "pack") return <PackGlyph fraction={fraction} state={state} className={className} />;
   if (container === "spray") return <SprayGlyph fraction={fraction} state={state} className={className} />;
-  return <VialGlyph fraction={fraction} state={state} className={className} />;
+  return <VialGlyph fraction={fraction} state={state} premixed={premixed} className={className} />;
 }

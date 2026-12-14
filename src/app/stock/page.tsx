@@ -56,6 +56,7 @@ import {
 } from "@/lib/calc/spray";
 import { isPack, mgPerTablet, packStrengthMg, tabletsRemaining } from "@/lib/calc/tablet";
 import { converterUrl } from "@/lib/calc/converter";
+import { fillFromConcentration, isSolution } from "@/lib/calc/units";
 import { formatConcentration, formatDate, formatDose, trim } from "@/lib/format";
 import {
   costPerVialInKit,
@@ -413,7 +414,22 @@ export default function StockPage() {
                     not offered the one action that would turn it into a
                     solution it can never be.
                   */
-                  onReconstitute={isPack(v) ? undefined : () => setReconstituting(v.id)}
+                  onReconstitute={
+                    isPack(v) || isSolution(findPeptide(custom, v.peptideId))
+                      ? undefined
+                      : () => setReconstituting(v.id)
+                  }
+                  /*
+                    What Reconstitute is to a vial that came ready-mixed. There
+                    is no water to add, only a volume to read off the label, and
+                    it opens the vial exactly as making one up does.
+                  */
+                  premixed={isSolution(findPeptide(custom, v.peptideId))}
+                  onOpenVial={
+                    !isPack(v) && isSolution(findPeptide(custom, v.peptideId))
+                      ? () => setReconstituting(v.id)
+                      : undefined
+                  }
                   tabletCompound={findPeptide(custom, v.peptideId)?.preparation === "tablet"}
                   onSetTabletSize={() => setSizing(v.id)}
                   /*
@@ -450,7 +466,25 @@ export default function StockPage() {
                     }}
                   />
                 )}
-                {reconstituting === v.id && (
+                {reconstituting === v.id && isSolution(findPeptide(custom, v.peptideId)) && (
+                  <OpenSolutionForm
+                    vial={v}
+                    concentrationsMgPerMl={findPeptide(custom, v.peptideId)?.concentrationsMgPerMl}
+                    onCancel={() => setReconstituting(null)}
+                    onSave={(fillMl) => {
+                      /*
+                        The same action as making a powder up, with no diluent
+                        and no bottle. `diluentMl` holds the fill volume for a
+                        solution by design (see the field in types.ts), so the
+                        concentration, the marks and the beyond-use date all
+                        follow without anything downstream knowing.
+                      */
+                      reconstituteVial(v.id, fillMl, undefined);
+                      setReconstituting(null);
+                    }}
+                  />
+                )}
+                {reconstituting === v.id && !isSolution(findPeptide(custom, v.peptideId)) && (
                   <ReconstituteForm
                     vial={v}
                     bottles={diluents}
@@ -526,6 +560,8 @@ function VialRow({
   onSetTabletSize,
   onOpenPack,
   onToggleIgnoreExpiry,
+  premixed,
+  onOpenVial,
 }: {
   vial: Vial;
   /**
@@ -563,6 +599,10 @@ function VialRow({
   /** Only for a pack still sealed. Moves it up to Open. */
   onOpenPack?: () => void;
   onToggleIgnoreExpiry?: () => void;
+  /** Whether the compound is sold ready-mixed, so a sealed vial holds liquid. */
+  premixed?: boolean;
+  /** Only for a sealed ready-mixed vial. Records its volume and opens it. */
+  onOpenVial?: () => void;
 }) {
   const { t } = useLang();
   const st = vialStatus(vial, now);
@@ -603,6 +643,7 @@ function VialRow({
           container={vial.container ?? "vial"}
           fraction={st.fractionRemaining}
           state={vial.state}
+          premixed={premixed}
         />
       </div>
 
@@ -704,6 +745,8 @@ function VialRow({
                   <span className="text-[var(--rose)]">{t("stock_no_tablet_size")}</span>
                 )}
               </>
+            ) : premixed ? (
+              <span>{t("stock_ready_mixed")}</span>
             ) : (
               <span>{t("stock_lyophilised")}</span>
             )}
@@ -852,6 +895,15 @@ function VialRow({
               className="px-3 py-1.5 text-[13px]"
             >
               {many ? t("stock_reconstitute_one") : t("stock_reconstitute")}
+            </Button>
+          )}
+          {onOpenVial && vial.state === "sealed" && (
+            <Button
+              onClick={onOpenVial}
+              title={t("stock_open_vial_tip")}
+              className="px-3 py-1.5 text-[13px]"
+            >
+              {many ? t("stock_open_vial_one") : t("stock_open_vial")}
             </Button>
           )}
           {onTopUp && (
@@ -1384,6 +1436,72 @@ function ReconstituteForm({
           disabled={!(ml > 0)}
         >
           {t("stock_reconstitute")}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Opening a vial that came ready-mixed.
+ *
+ * Reported as an L-Carnitine vial, entered as a solution, sitting under Sealed
+ * as "Lyophilised" with only Reconstitute to offer. The compound said solution
+ * and nothing on this page ever asked. Every ready-mixed compound in the
+ * library had the same row, testosterone included.
+ *
+ * Asks for the one number a solution has instead of the water a powder takes:
+ * how much liquid is in it. Prefilled only when the library knows a usual
+ * concentration to work it back from, and empty otherwise, because a guessed
+ * volume becomes a wrong concentration on every dose after it.
+ */
+function OpenSolutionForm({
+  vial,
+  concentrationsMgPerMl,
+  onCancel,
+  onSave,
+}: {
+  vial: Vial;
+  concentrationsMgPerMl?: number[];
+  onCancel: () => void;
+  onSave: (fillMl: number) => void;
+}) {
+  const { t } = useLang();
+  const suggested = fillFromConcentration(vial.strengthMg, concentrationsMgPerMl?.[0] ?? NaN);
+  const [ml, setMl] = useState<number | "">(
+    Number.isFinite(suggested) ? Number(suggested.toFixed(2)) : "");
+  const fill = ml === "" ? 0 : ml;
+
+  return (
+    <Card className="mt-1.5 space-y-4 border-[var(--tangerine)]/35 p-4">
+      <SectionLabel>{t("stock_open_vial")}</SectionLabel>
+
+      <Field
+        label={t("stock_fill_volume")}
+        hint={fill > 0 ? t("stock_fill_is_conc", { conc: trim(vial.strengthMg / fill, 3) }) : undefined}
+      >
+        <NumberInput
+          value={ml}
+          min={0.1}
+          step={0.5}
+          suffix="mL"
+          placeholder=""
+          onChange={(e) => setMl(e.target.value === "" ? "" : Number(e.target.value))}
+        />
+      </Field>
+
+      <p className="text-[12.5px] leading-relaxed text-[var(--faint)]">
+        {t("stock_fill_note", {
+          days: t("count_days", { n: MULTI_DOSE_VIAL_BUD_DAYS }),
+        })}
+      </p>
+
+      <div className="flex gap-2.5">
+        <Button variant="ghost" onClick={onCancel}>
+          {t("cancel")}
+        </Button>
+        <Button variant="primary" onClick={() => onSave(fill)} disabled={!(fill > 0)}>
+          {t("stock_open_vial")}
         </Button>
       </div>
     </Card>
