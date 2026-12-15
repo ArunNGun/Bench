@@ -705,6 +705,73 @@ export function unloggedDoseTimes(
 }
 
 /**
+ * Times closer together than this open together.
+ *
+ * Two times a minute apart are one sitting written twice, which is how a
+ * plan says "two injections at ten" while the form refuses the same time
+ * twice. Measured from each other they would give the second a window of a
+ * quarter of a minute, so both logged at half nine answered only the first.
+ */
+const SAME_SITTING_MS = 30 * 60_000;
+
+/**
+ * Today's dose times for a protocol that nothing logged has answered yet.
+ *
+ * Every time is its own answer to find, which is what `dueStatus` cannot say:
+ * it knows one dose per protocol. The Now page listed that one and hid the
+ * rest, so of two evening doses a minute apart one stood on its own up top and
+ * the other sat in a different list below it.
+ *
+ * Each log answers one time and no more, unlike `unloggedDoseTimes`, where one
+ * early log clears every time it falls near. A log goes to the latest time it
+ * can belong to, so the evening dose logged on a day the morning was forgotten
+ * clears the evening and leaves the morning asking, rather than the reverse.
+ * Skipped logs answer too: a skip is a decision about that dose.
+ *
+ * Times from before the schedule last moved are left out, for the reason
+ * given at `slotIsKnowable`.
+ */
+export function openDoseTimesToday(
+  protocol: Protocol,
+  logs: { at: number }[],
+  nowMs: number,
+  toleranceHours = 12): number[] {
+  const tolerance = toleranceHours * 3_600_000;
+  const slots = protocolDoseTimesBetween(protocol, startOfLocalDay(nowMs), endOfLocalDay(nowMs))
+    .filter((at) => slotIsKnowable(protocol, at))
+    .sort((a, b) => a - b);
+  if (!slots.length) return [];
+
+  const opensAt: number[] = [];
+  slots.forEach((at, k) => {
+    if (k > 0 && at - slots[k - 1] <= SAME_SITTING_MS) {
+      opensAt.push(opensAt[k - 1]);
+      return;
+    }
+    const before = protocolPreviousDoseTime(protocol, at - 1);
+    opensAt.push(at - earlyWindowMs(before != null ? at - before : null, tolerance));
+  });
+
+  const answered = slots.map(() => false);
+  const answers = logs
+    .map((l) => l.at)
+    .filter((at) => at >= opensAt[0] && at <= nowMs)
+    .sort((a, b) => a - b);
+
+  for (const at of answers) {
+    let k = slots.length - 1;
+    while (k >= 0 && (answered[k] || opensAt[k] > at)) k--;
+    if (k < 0) continue;
+    // Within one sitting, the earliest of its times, so a log at nine clears
+    // the nine o'clock row and the minute after it is the one still asking.
+    while (k > 0 && !answered[k - 1] && opensAt[k - 1] === opensAt[k]) k--;
+    answered[k] = true;
+  }
+
+  return slots.filter((_, k) => !answered[k]);
+}
+
+/**
  * Whether the app has any standing to say a dose at this moment was missed.
  *
  * It does not, for anything before the schedule was last moved. Past days are
