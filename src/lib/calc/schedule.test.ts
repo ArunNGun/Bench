@@ -23,6 +23,10 @@ import {
   titrationStepAt,
   unloggedDoseTimes,
   openDoseTimesToday,
+  scheduledDoseNearMcg,
+  splitDayDose,
+  tidyTimes,
+  timeShares,
   titrationStepStartWeeks,
   titrationTotalWeeks,
 } from "./schedule";
@@ -1186,5 +1190,81 @@ describe("openDoseTimesToday", () => {
   it("does not ask for a time from before the schedule moved", () => {
     const moved = { ...base, scheduleChangedAt: at(12) };
     expect(open([], at(13), moved)).toEqual([at(21), at(21, 1)]);
+  });
+});
+
+describe("a dose day split unevenly", () => {
+  const ipa: Protocol = {
+    id: "ipa",
+    profileId: "me",
+    peptideId: "ipamorelin",
+    name: "Ipamorelin",
+    active: true,
+    startedAt: local(2026, 11, 30),
+    doseMcg: 300,
+    route: "subcutaneous",
+    schedule: { kind: "daily", timesOfDay: ["06:00", "22:00"], doseShares: [1, 2] },
+    titrationAutoAdvance: false,
+  };
+  const at = (h: number, min = 0) => local(2026, 12, 15, h, min);
+
+  it("gives each time its share of the day", () => {
+    // Reported: 100 in the morning and 200 at night could not be written.
+    expect(scheduledDoseMcg(ipa, at(6))).toBe(100);
+    expect(scheduledDoseMcg(ipa, at(22))).toBe(200);
+  });
+
+  it("gives any other moment the average, for counting", () => {
+    expect(scheduledDoseMcg(ipa, at(18, 11) + 7_000)).toBe(150);
+  });
+
+  it("offers the nearest time's dose to a log", () => {
+    expect(scheduledDoseNearMcg(ipa, at(21, 5) + 30_000)).toBe(200);
+    expect(scheduledDoseNearMcg(ipa, at(6, 28))).toBe(100);
+  });
+
+  it("scales both halves with the day's dose", () => {
+    // A later band doubling the dose doubles each time, which is why the
+    // split is stored as proportions.
+    expect(scheduledDoseMcg({ ...ipa, doseMcg: 600 }, at(22))).toBe(400);
+  });
+
+  it("follows a band's own times and shares", () => {
+    const banded: Protocol = {
+      ...ipa,
+      schedule: { kind: "daily", timeOfDay: "06:00" },
+      phases: [
+        { step: 1, doseMcg: 100, weeks: 2 },
+        { step: 2, doseMcg: 300, weeks: 4, schedule: { kind: "daily", timesOfDay: ["06:00", "22:00"], doseShares: [100, 200] } },
+      ],
+    };
+    expect(scheduledDoseMcg(banded, at(22))).toBe(200);
+  });
+
+  it("falls back to even when the weights do not fit the times", () => {
+    const s = { kind: "daily" as const, timesOfDay: ["06:00", "22:00"], doseShares: [1] };
+    expect([...timeShares(s).values()]).toEqual([1, 1]);
+    expect([...timeShares({ ...s, doseShares: [1, 0] }).values()]).toEqual([1, 1]);
+  });
+
+  it("reads a time listed twice as one time carrying both", () => {
+    const s = { kind: "daily" as const, timesOfDay: ["06:00", "22:00", "22:00"], doseShares: [1, 1, 1] };
+    expect(splitDayDose(s, 300)).toEqual([{ time: "06:00", mcg: 100 }, { time: "22:00", mcg: 200 }]);
+  });
+
+  it("stores an even split exactly as before", () => {
+    expect(tidyTimes(["22:00", "06:00"], [5, 5])).toEqual({ timesOfDay: ["06:00", "22:00"] });
+    expect(tidyTimes(["22:00", "", "06:00"])).toEqual({ timesOfDay: ["06:00", "22:00"] });
+  });
+
+  it("keeps weights with their times when sorting and merging", () => {
+    expect(tidyTimes(["22:00", "06:00"], [200, 100])).toEqual({
+      timesOfDay: ["06:00", "22:00"],
+      doseShares: [100, 200],
+    });
+    expect(tidyTimes(["21:59", "06:00", "21:59"], [100, 100, 100])).toEqual({
+      timesOfDay: ["06:00", "21:59"],
+      doseShares: [100, 200],
+    });
   });
 });

@@ -298,11 +298,26 @@ export interface Schedule {
    * than once a day. Absent means the single `timeOfDay`, which is what every
    * protocol made before this held and why nothing needed migrating.
    *
-   * The dose is for the day and is split evenly across these, so two times
-   * turn 500 mcg into 250 mcg morning and 250 mcg evening. Read through
-   * `scheduleTimes` rather than directly.
+   * The dose is for the day and is split across these, evenly unless
+   * `doseShares` says otherwise, so two times turn 500 mcg into 250 mcg
+   * morning and 250 mcg evening. Read through `scheduleTimes` rather than
+   * directly.
    */
   timesOfDay?: string[];
+  /**
+   * How the day's dose divides across `timesOfDay`, one weight for each entry
+   * in the same order. 100 in the morning and 200 at night is `[1, 2]`, or
+   * `[100, 200]`: only the proportions are read.
+   *
+   * Proportions rather than amounts so that the day's dose stays the one
+   * figure a plan is written in. A titration or a later band that doubles it
+   * doubles both halves, and nothing has two numbers to keep in step.
+   *
+   * Absent, or not matching `timesOfDay` entry for entry, means an even split,
+   * which is every schedule written before this existed. Read through
+   * `timeShares`.
+   */
+  doseShares?: number[];
   /** Weeks on, then weeks off. Zero means continuous. */
   cycleWeeksOn?: number;
   cycleWeeksOff?: number;
