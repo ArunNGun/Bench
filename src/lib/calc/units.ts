@@ -73,7 +73,22 @@ export function strengthFromConcentration(mgPerMl: number, fillMl: number): numb
   return mgPerMl * fillMl;
 }
 
+/**
+ * The volume a ready-mixed vial holds, worked back from its label strength and
+ * a concentration the compound is commonly sold at.
+ *
+ * Only ever a suggestion for the form that opens such a vial. Labels state
+ * either the volume or the concentration, and when the library knows the usual
+ * concentration this saves the division. NaN when either number is missing,
+ * so the form shows an empty field rather than a volume nobody stated.
+ */
+export function fillFromConcentration(strengthMg: number, mgPerMl: number): number {
+  if (!(strengthMg > 0) || !(mgPerMl > 0)) return NaN;
+  return strengthMg / mgPerMl;
+}
+
 /** True when the compound arrives ready to draw rather than as a powder. */
-export function isSolution(p: { preparation?: "powder" | "solution" } | undefined | null): boolean {
+export function isSolution(
+  p: { preparation?: "powder" | "solution" | "tablet" } | undefined | null): boolean {
   return p?.preparation === "solution";
 }
