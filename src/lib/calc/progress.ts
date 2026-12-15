@@ -8,7 +8,13 @@
  */
 
 import type { DoseLog, Protocol } from "../types";
-import { protocolDoseTimesBetween, endOfLocalDay, startOfLocalDay, addLocalDays } from "./schedule";
+import {
+  protocolDoseTimesBetween,
+  endOfLocalDay,
+  startOfLocalDay,
+  addLocalDays,
+  slotIsKnowable,
+} from "./schedule";
 
 export interface DayProgress {
   /** Midnight local time for the day. */
@@ -59,7 +65,17 @@ export function dayProgress(
   const end = endOfLocalDay(dayMs);
 
   const active = protocols.filter((p) => p.active);
-  const slots = active.map((p) => protocolDoseTimesBetween(p, day, end).length);
+  /*
+   * Only the times the plan could have asked for when the day happened.
+   *
+   * The lists on Now have honoured `slotIsKnowable` for a while and this did
+   * not, so the two disagreed about the same day. An ipamorelin schedule moved
+   * at half nine on a Monday evening gave that Monday a six o'clock dose it had
+   * never asked for, the strip went orange at "9 of 10", and the report was a
+   * dose forgotten that was never due.
+   */
+  const slots = active.map(
+    (p) => protocolDoseTimesBetween(p, day, end).filter((at) => slotIsKnowable(p, at)).length);
   const expected = slots.reduce((sum, n) => sum + n, 0);
 
   const onDay = logs.filter((l) => l.at >= day && l.at <= end);

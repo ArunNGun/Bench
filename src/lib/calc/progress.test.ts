@@ -38,6 +38,20 @@ const dose = (daysAgo: number, over: Partial<Log> = {}): Log => ({
 });
 
 describe("dayProgress", () => {
+  it("owes nothing from before the schedule last moved", () => {
+    // Morning and night from the moment of the change, which was 21:30. The
+    // six o'clock time did not exist when the morning happened.
+    const moved = protocol({
+      schedule: { kind: "daily", timesOfDay: ["06:00", "22:00"] } as Schedule,
+      scheduleChangedAt: atTimeOfDay(NOW, "21:30"),
+    });
+    const night = (min: number): Log => ({ at: atTimeOfDay(NOW, "21:34") + min, peptideId: "klow", protocolId: "p1" });
+    const d = dayProgress([moved], [night(0)], atTimeOfDay(NOW, "23:00"));
+    expect(d.expected).toBe(1);
+    expect(d.taken).toBe(1);
+    expect(d.complete).toBe(true);
+  });
+
   it("counts one scheduled dose for a daily protocol", () => {
     const d = dayProgress([protocol()], [], NOW);
     expect(d.expected).toBe(1);
