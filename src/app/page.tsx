@@ -32,13 +32,12 @@ import {
   dosesPerDoseDay,
   dueStatus,
   type DueLabel,
-  endOfLocalDay,
   phaseSpanAt,
   logsForProtocol,
+  openDoseTimesToday,
   protocolDosesPerWeek,
   scheduledDoseMcg,
   startOfLocalDay,
-  unloggedDoseTimes,
 } from "@/lib/calc/schedule";
 import { containerForDose, daysOfSupplyForProtocol, vialConcentration } from "@/lib/calc/inventory";
 import { routeHasSite, siteChoices, suggestSite } from "@/lib/calc/sites";
@@ -87,6 +86,19 @@ import {
 const DAY = 86_400_000;
 
 /** The calc layer names a state; the page is where it becomes a word. */
+/**
+ * How far ahead of its time a dose joins the band at the top of Now.
+ *
+ * Long enough to see the evening round coming while you are still getting the
+ * syringes out, short enough that "Due now" never sits over something three
+ * hours away. It was four hours, borrowed from the grace a dose is given after
+ * its time, which is a different question.
+ */
+const SOON_MS = 60 * 60_000;
+
+/** After this, a dose still unanswered reads as overdue. Matches `dueStatus`. */
+const DUE_GRACE_MS = 4 * 3_600_000;
+
 const DUE_KEY: Record<DueLabel, TranslationKey> = {
   paused: "due_paused",
   "due-now": "due_now",
@@ -435,34 +447,40 @@ export default function NowPage() {
     return out;
   }, [tracks, overrides, lang]);
 
-  const needsAttention = tracks.filter(
-    (track) => track.due.state === "overdue" || track.due.state === "due-now");
-
   /**
-   * The rest of today, in order.
+   * Today, split at the moment a dose is close enough to act on.
    *
-   * Built from the day's remaining scheduled times rather than from `due`,
-   * which knows only the next dose per protocol. A compound taken morning and
-   * evening has an evening dose whether or not the morning one is still
-   * outstanding, and that is exactly the morning this was written on.
+   * One row for every time nothing has answered, above when its time has
+   * come or is within the hour, below with its time until then. Both lists
+   * used to be built differently: the band from `due`, one dose per protocol
+   * and anything up to four hours ahead, the list below from the remaining
+   * times. At ten past six in the evening that put a nine o'clock CJC dose up
+   * top as "Due now, in 3 hours", one ipamorelin beside it and the other one
+   * below, so the evening read nothing like the morning. Reported as "crazy
+   * annoying", and it was.
    *
-   * A dose already shown above is left out rather than listed twice: as its
-   * hour arrives it stops appearing here and appears there, which is the same
-   * row moving up the page rather than two rows disagreeing.
+   * `due` still supplies one thing: a dose from an earlier day that was never
+   * answered, such as a weekly one left from Saturday. Today's own times come
+   * from the schedule and nowhere else, so a row cannot appear twice.
    */
-  const laterToday = useMemo(() => {
-    const end = endOfLocalDay(now);
-    const shownAbove = new Set(
-      tracks
-        .filter((track) => track.due.state === "overdue" || track.due.state === "due-now")
-        .map((track) => `${track.protocol.id}:${track.due.at}`));
+  const { needsAttention, laterToday } = useMemo(() => {
+    const soon = now + SOON_MS;
+    const today = startOfLocalDay(now);
+    const above: { track: (typeof tracks)[number]; at: number }[] = [];
+    const below: { track: (typeof tracks)[number]; at: number }[] = [];
 
-    return tracks
-      .flatMap((track) =>
-        unloggedDoseTimes(track.protocol, logsForProtocol(track.protocol, logs), now, end)
-          .filter((at) => !shownAbove.has(`${track.protocol.id}:${at}`))
-          .map((at) => ({ track, at })))
-      .sort((a, b) => a.at - b.at);
+    for (const track of tracks) {
+      const { due } = track;
+      if ((due.state === "overdue" || due.state === "due-now") && due.at != null && due.at < today) {
+        above.push({ track, at: due.at });
+      }
+      for (const at of openDoseTimesToday(track.protocol, logsForProtocol(track.protocol, logs), now)) {
+        (at <= soon ? above : below).push({ track, at });
+      }
+    }
+
+    const byTime = (a: { at: number }, b: { at: number }) => a.at - b.at;
+    return { needsAttention: above.sort(byTime), laterToday: below.sort(byTime) };
   }, [tracks, logs, now]);
   const lowStock = tracks.filter(
     (track) => !track.protocol.noInventory && track.stock.dosesRemaining <= settings.lowStockDoses && track.targetMcg > 0);
@@ -521,8 +539,12 @@ export default function NowPage() {
 
       {needsAttention.length > 0 && (
         <div className="space-y-2.5">
-          {needsAttention.map((track) => {
+          {needsAttention.map(({ track, at }) => {
             const name = track.peptide?.name ?? track.protocol.peptideId;
+            const key = `${track.protocol.id}:${at}`;
+            // Past its time by more than the grace a dose is given, as `due` counts it.
+            const late = now - at > DUE_GRACE_MS;
+            const doseMcg = scheduledDoseMcg(track.protocol, at);
             /*
              * A nasal spray has no site, so its button has nothing to open and
              * stays the plain button it was. The rule matches the full form,
@@ -546,15 +568,15 @@ export default function NowPage() {
 
             return (
               <Card
-                key={track.protocol.id}
+                key={key}
                 className={`flex flex-wrap items-center gap-3 p-3.5 ${
-                  track.due.state === "overdue"
+                  late
                     ? "border-[var(--rose)]/45"
                     : "border-[var(--tangerine)]/45"
                 }`}
               >
-                <Badge tone={track.due.state === "overdue" ? "rose" : "tangerine"}>
-                  {t(DUE_KEY[track.due.label])}
+                <Badge tone={late ? "rose" : "tangerine"}>
+                  {t(DUE_KEY[late ? "overdue" : "due-now"])}
                 </Badge>
                 {/*
                   The minimum width is what makes the card wrap on a phone.
@@ -577,21 +599,20 @@ export default function NowPage() {
                       {name}
                     </span>
                     <span className="tnum font-mono text-[13px] text-[var(--ink)]">
-                      {formatDoseWithUnit(track.targetMcg, track.protocol.doseUnit)}
+                      {formatDoseWithUnit(doseMcg, track.protocol.doseUnit)}
                     </span>
                     <DoseMarks
                       peptideId={track.protocol.peptideId}
-                      doseMcg={track.targetMcg}
+                      doseMcg={doseMcg}
                       nowMs={now}
                       route={track.protocol.route}
                       className="text-[12px] text-[var(--faint)]"
                     />
                   </div>
                   <div className="text-[12px] text-[var(--muted)]">
-                    {track.due.at != null &&
-                      (track.due.state === "overdue"
-                        ? t("now_was_due", { when: relativeTime(track.due.at, now) })
-                        : t("now_scheduled_at", { when: relativeTime(track.due.at, now) }))}
+                    {late
+                      ? t("now_was_due", { when: relativeTime(at, now) })
+                      : t("now_scheduled_at", { when: relativeTime(at, now) })}
                     {/*
                       The site belongs here and not on the button. Site names run
                       from "Left thigh" to "Abdomen upper-right", and a button
@@ -613,13 +634,13 @@ export default function NowPage() {
                 <div className="ml-auto flex shrink-0 gap-1.5">
                   <LogDoseButton
                     label={t("now_logged")}
-                    title={t("now_log_with_site", { dose: formatDoseWithUnit(track.targetMcg, track.protocol.doseUnit) })}
-                    dose={formatDoseWithUnit(track.targetMcg, track.protocol.doseUnit)}
+                    title={t("now_log_with_site", { dose: formatDoseWithUnit(doseMcg, track.protocol.doseUnit) })}
+                    dose={formatDoseWithUnit(doseMcg, track.protocol.doseUnit)}
                     choices={choices}
                     nowMs={now}
-                    open={siteMenu === track.protocol.id}
-                    onOpenChange={(open) => setSiteMenu(open ? track.protocol.id : null)}
-                    onLog={(site) => logDose(track.protocol, name, track.targetMcg, site)}
+                    open={siteMenu === key}
+                    onOpenChange={(open) => setSiteMenu(open ? key : null)}
+                    onLog={(site) => logDose(track.protocol, name, doseMcg, site)}
                     onAllSites={() => {
                       setLogPeptideId(track.protocol.peptideId);
                       setLogAnySite(true);
@@ -629,7 +650,7 @@ export default function NowPage() {
                   {/* Dimmed while a panel is open, so the eye has one place to be. */}
                   <Button
                     title={t("now_open_full_form")}
-                    className={siteMenu === track.protocol.id ? "opacity-50" : undefined}
+                    className={siteMenu === key ? "opacity-50" : undefined}
                     onClick={() => {
                       setLogPeptideId(track.protocol.peptideId);
                       setLogOpen(true);
@@ -656,6 +677,7 @@ export default function NowPage() {
             {laterToday.map(({ track, at }) => {
               const key = `${track.protocol.id}:${at}`;
               const asking = confirmEarly === key;
+              const doseMcg = scheduledDoseMcg(track.protocol, at);
 
               return (
                 <div key={key} className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
@@ -675,11 +697,11 @@ export default function NowPage() {
                         {track.peptide?.name ?? track.protocol.peptideId}
                       </span>
                       <span className="tnum font-mono text-[12.5px] text-[var(--ink)]">
-                        {formatDoseWithUnit(track.targetMcg, track.protocol.doseUnit)}
+                        {formatDoseWithUnit(doseMcg, track.protocol.doseUnit)}
                       </span>
                       <DoseMarks
                         peptideId={track.protocol.peptideId}
-                        doseMcg={track.targetMcg}
+                        doseMcg={doseMcg}
                         nowMs={now}
                         route={track.protocol.route}
                         className="text-[12px] text-[var(--faint)]"
@@ -713,7 +735,7 @@ export default function NowPage() {
                             logDose(
                               track.protocol,
                               track.peptide?.name ?? track.protocol.peptideId,
-                              track.targetMcg,
+                              doseMcg,
                               // Rotate within the protocol's pinned sites, if it has any.
                               // This row asks before it writes and already has three
                               // buttons, so it takes the suggestion and leaves choosing

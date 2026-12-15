@@ -22,6 +22,7 @@ import {
   startOfLocalDay,
   titrationStepAt,
   unloggedDoseTimes,
+  openDoseTimesToday,
   titrationStepStartWeeks,
   titrationTotalWeeks,
 } from "./schedule";
@@ -1133,5 +1134,57 @@ describe("hasStarted", () => {
 
   it("is false at the last moment of the day before", () => {
     expect(hasStarted(p, new Date(2026, 8, 13, 23, 59, 59).getTime())).toBe(false);
+  });
+});
+
+describe("openDoseTimesToday", () => {
+  const base: Protocol = {
+    id: "ipa",
+    profileId: "me",
+    peptideId: "ipamorelin",
+    name: "Ipamorelin",
+    active: true,
+    startedAt: local(2026, 11, 30),
+    doseMcg: 300,
+    route: "subcutaneous",
+    schedule: { kind: "daily", timesOfDay: ["06:00", "21:00", "21:01"] },
+    titrationAutoAdvance: false,
+  };
+  const at = (h: number, min = 0) => local(2026, 12, 15, h, min);
+  const open = (logs: { at: number; skipped?: boolean }[], now: number, p: Protocol = base) =>
+    openDoseTimesToday(p, logs, now);
+
+  it("lists both evening times, not only the first", () => {
+    // Reported at 18:11 with the morning logged: one evening dose up top as
+    // due, the other a list further down.
+    expect(open([{ at: at(6, 28) }], at(18, 11))).toEqual([at(21), at(21, 1)]);
+  });
+
+  it("lets two logs taken together answer two times a minute apart", () => {
+    const logs = [{ at: at(6, 28) }, { at: at(20, 55) }, { at: at(20, 55) }];
+    expect(open(logs, at(21, 5))).toEqual([]);
+  });
+
+  it("gives an evening log to the evening when the morning was forgotten", () => {
+    expect(open([{ at: at(21, 3) }], at(21, 5))).toEqual([at(6), at(21, 1)]);
+  });
+
+  it("counts each log once", () => {
+    // Two doses answered by one log is how a second injection went missing.
+    expect(open([{ at: at(21, 0) }], at(21, 5))).toEqual([at(6), at(21, 1)]);
+  });
+
+  it("takes a skip as an answer", () => {
+    expect(open([{ at: at(6, 10), skipped: true }], at(7))).toEqual([at(21), at(21, 1)]);
+  });
+
+  it("does not let last night's dose answer this morning", () => {
+    const yesterday = local(2026, 12, 14, 21, 34);
+    expect(open([{ at: yesterday }, { at: yesterday }], at(7))).toEqual([at(6), at(21), at(21, 1)]);
+  });
+
+  it("does not ask for a time from before the schedule moved", () => {
+    const moved = { ...base, scheduleChangedAt: at(12) };
+    expect(open([], at(13), moved)).toEqual([at(21), at(21, 1)]);
   });
 });
