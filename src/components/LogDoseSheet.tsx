@@ -42,7 +42,7 @@ import {
   unitsFromDose,
   type SyringeScale,
 } from "@/lib/calc/reconstitution";
-import { protocolDosesPerWeek, scheduledDoseMcg } from "@/lib/calc/schedule";
+import { protocolDosesPerWeek, scheduledDoseNearMcg } from "@/lib/calc/schedule";
 import {
   COMMON_SIDE_EFFECTS,
   FEELING_LABELS,
@@ -121,7 +121,7 @@ export function LogDoseSheet({
     containerForDose(findPeptide(custom, forPeptideId)?.preparation, forRoute);
 
   function applyProtocol(proto: Protocol | undefined, forPeptideId: string, atMs: number) {
-    const dose = proto ? scheduledDoseMcg(proto, atMs) : 0;
+    const dose = proto ? scheduledDoseNearMcg(proto, atMs) : 0;
     /*
      * A protocol says how it is taken. Without one, the stock says it instead:
      * if the only thing on the shelf for this compound is a spray bottle, the
@@ -537,7 +537,7 @@ export function LogDoseSheet({
                 {activeProtocols.map((p) => (
                   <option key={p.id} value={p.id}>
                     {findPeptide(custom, p.peptideId)?.name ?? p.peptideId}, {p.name},{" "}
-                    {formatDose(scheduledDoseMcg(p, at))}
+                    {formatDose(scheduledDoseNearMcg(p, at))}
                   </option>
                 ))}
                 {/*
@@ -574,7 +574,7 @@ export function LogDoseSheet({
               hint={
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   {protocol && (
-                    <span>{t("log_protocol_calls_for", { dose: formatDose(scheduledDoseMcg(protocol, at)) })}</span>
+                    <span>{t("log_protocol_calls_for", { dose: formatDose(scheduledDoseNearMcg(protocol, at)) })}</span>
                   )}
                   {protocolUnit !== "IU" && (
                   <button

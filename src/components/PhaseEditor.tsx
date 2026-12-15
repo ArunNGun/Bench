@@ -11,7 +11,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { Button, NumberInput, Segmented, Select } from "@/components/ui";
 import { TimesOfDay, describeSplit } from "@/components/TimesOfDay";
-import { bandSchedule, scheduleTimes } from "@/lib/calc/schedule";
+import { bandSchedule, scheduleTimes, timeShares } from "@/lib/calc/schedule";
 import { useLang } from "@/lib/i18n";
 import { formatDose, formatDoseWithUnit } from "@/lib/format";
 import type { ProtocolPhase, Schedule, ScheduleKind } from "@/lib/types";
@@ -102,19 +102,27 @@ export function PhaseEditor({
    * does not name, so dropping the list is how it would say "follow the
    * protocol" rather than "once a day, at this hour".
    */
-  function patchTimes(index: number, next: string[]) {
+  function patchTimes(index: number, next: string[], shares?: number[], dailyMcg?: number) {
     const clean = [...new Set(next.map((t) => t.trim()).filter(Boolean))].sort();
-    patchSchedule(index, {
-      /*
-       * The nine o'clock here is for a band mid-edit, not for a band that
-       * gets saved: the form refuses to save while any time field is empty,
-       * so this value never reaches a record. See everyTimeFilled.
-       */
-      timeOfDay: clean[0] ?? "09:00",
-      // Held as typed, blanks and all, so a time just added does not vanish
-      // before it can be typed into. The maths ignores the blanks and the form
-      // drops them on save.
-      timesOfDay: next,
+    const base = phases[index].schedule ?? { ...protocolSchedule };
+    patch(index, {
+      // In the same write as the times, since a second patch would start from
+      // the phases as they were before this one.
+      ...(dailyMcg != null ? { doseMcg: dailyMcg } : {}),
+      schedule: {
+        ...base,
+        /*
+         * The nine o'clock here is for a band mid-edit, not for a band that
+         * gets saved: the form refuses to save while any time field is empty,
+         * so this value never reaches a record. See everyTimeFilled.
+         */
+        timeOfDay: clean[0] ?? "09:00",
+        // Held as typed, blanks and all, so a time just added does not vanish
+        // before it can be typed into. The maths ignores the blanks and the form
+        // drops them on save.
+        timesOfDay: next,
+        doseShares: shares,
+      },
     });
   }
 
@@ -145,7 +153,12 @@ export function PhaseEditor({
         const effective = bandSchedule(protocolSchedule, phase.schedule);
         const inheritedTimes =
           protocolSchedule.kind === "as-needed" ? [] : scheduleTimes(protocolSchedule);
-        const inheritedSplit = describeSplit(t, phase.doseMcg, inheritedTimes);
+        const inheritedByTime = timeShares(protocolSchedule);
+        const inheritedSplit = describeSplit(
+          t,
+          phase.doseMcg,
+          inheritedTimes,
+          protocolSchedule.doseShares ? inheritedTimes.map((time) => inheritedByTime.get(time) ?? 1) : undefined);
 
         return (
           <div
@@ -258,8 +271,11 @@ export function PhaseEditor({
             {!inherits && phase.schedule!.kind !== "as-needed" && (
               <TimesOfDay
                 times={phase.schedule!.timesOfDay ?? scheduleTimes(effective)}
-                onChange={(next) => patchTimes(i, next)}
+                shares={phase.schedule!.timesOfDay ? phase.schedule!.doseShares : undefined}
+                onChange={(next, shares, daily) => patchTimes(i, next, shares, daily)}
                 dailyMcg={phase.doseMcg}
+                setsDaily
+                unit={unit}
               />
             )}
 

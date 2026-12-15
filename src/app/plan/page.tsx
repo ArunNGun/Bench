@@ -30,6 +30,10 @@ import {
   protocolNextDoseTime,
   protocolPhases,
   scheduleTimes,
+  scheduledDailyMcg,
+  splitDayDose,
+  tidyTimes,
+  timeShares,
   scheduledDoseMcg,
 } from "@/lib/calc/schedule";
 import {
@@ -207,7 +211,15 @@ export default function PlanPage() {
                       split.
                     */}
                     <span className="tnum font-mono text-[var(--tangerine)]">
-                      {formatDosePerDay(target, dosesPerDoseDay(showSchedule))}
+                      {/*
+                        An uneven day is named time by time, "100 mcg + 200 mcg",
+                        since "150 mcg × 2" would be an amount nobody injects.
+                      */}
+                      {showSchedule.doseShares
+                        ? splitDayDose(showSchedule, scheduledDailyMcg(p, now))
+                            .map((part) => formatDose(part.mcg))
+                            .join(" + ")
+                        : formatDosePerDay(target, dosesPerDoseDay(showSchedule))}
                     </span>
                     <span className="text-[var(--muted)]">{describeSchedule(t, showSchedule)}</span>
                     <span className="text-[var(--faint)]">
@@ -382,7 +394,7 @@ function renumberPhases(phases: ProtocolPhase[]) {
     const step = i + 1;
     if (!p.schedule?.timesOfDay) return { ...p, step };
 
-    const clean = [...new Set(p.schedule.timesOfDay.map((t) => t.trim()).filter(Boolean))].sort();
+    const { timesOfDay: clean, doseShares } = tidyTimes(p.schedule.timesOfDay, p.schedule.doseShares);
     return {
       ...p,
       step,
@@ -392,6 +404,7 @@ function renumberPhases(phases: ProtocolPhase[]) {
         // A band keeps its list even at one time, because an absent list means
         // "whatever the protocol says" rather than "once a day".
         timesOfDay: clean.length ? clean : undefined,
+        doseShares: clean.length > 1 ? doseShares : undefined,
       },
     };
   });
@@ -453,6 +466,12 @@ function ProtocolForm({
   const [times, setTimes] = useState<string[]>(() => scheduleTimes(initial?.schedule ?? {
     kind: "daily",
   }));
+  // Weights beside `times`, entry for entry, or absent for an even split.
+  const [shares, setShares] = useState<number[] | undefined>(() => {
+    if (!initial?.schedule.doseShares) return undefined;
+    const byTime = timeShares(initial.schedule);
+    return scheduleTimes(initial.schedule).map((time) => byTime.get(time) ?? 1);
+  });
   const [startedAt, setStartedAt] = useState(() => initial?.startedAt ?? Date.now());
   const [cycleOn, setCycleOn] = useState(initial?.schedule.cycleWeeksOn ?? 0);
   const [cycleOff, setCycleOff] = useState(initial?.schedule.cycleWeeksOff ?? 0);
@@ -530,7 +549,7 @@ function ProtocolForm({
     // stored single time is the earliest one rather than whichever was typed
     // first, and so that a protocol with one time keeps exactly the shape it
     // had before any of this existed.
-    const clean = [...new Set(times.map((t) => t.trim()).filter(Boolean))].sort();
+    const { timesOfDay: clean, doseShares } = tidyTimes(times, shares);
 
     return {
       kind,
@@ -543,10 +562,11 @@ function ProtocolForm({
        */
       timeOfDay: kind === "as-needed" ? undefined : (clean[0] ?? "09:00"),
       timesOfDay: kind === "as-needed" || clean.length < 2 ? undefined : clean,
+      doseShares: kind === "as-needed" || clean.length < 2 ? undefined : doseShares,
       cycleWeeksOn: cycleOn || undefined,
       cycleWeeksOff: cycleOff || undefined,
     };
-  }, [kind, intervalDays, daysOfWeek, times, cycleOn, cycleOff]);
+  }, [kind, intervalDays, daysOfWeek, times, shares, cycleOn, cycleOff]);
 
   /**
    * A time field somewhere is empty.
@@ -863,8 +883,15 @@ function ProtocolForm({
           */}
           <TimesOfDay
             times={times}
-            onChange={setTimes}
+            shares={shares}
+            onChange={(next, nextShares, daily) => {
+              setTimes(next);
+              setShares(nextShares);
+              if (daily != null) setDoseMcg(daily);
+            }}
             dailyMcg={lockedDose == null ? doseMcg : undefined}
+            setsDaily={lockedDose == null}
+            unit={mainDoseUnit}
             variant="field"
           />
           <div className="grid gap-4 sm:grid-cols-2">

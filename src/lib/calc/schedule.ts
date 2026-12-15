@@ -96,6 +96,74 @@ export function scheduleTimes(schedule: Schedule): string[] {
   return [...seen].sort();
 }
 
+/**
+ * The weight each time of a dose day carries, by "HH:MM", in time order.
+ *
+ * Even unless `doseShares` gives one positive weight for every listed time.
+ * Anything less is read as no split at all rather than as part of one: a
+ * schedule half-edited, or written by a copy of the app that dropped a time
+ * without its weight, should give the even doses it always gave, never a
+ * dose of nothing at one of its times. The same time listed twice is one
+ * time carrying both weights, so two injections at ten written twice are one
+ * dose at ten of their sum.
+ */
+export function timeShares(schedule: Schedule): Map<string, number> {
+  const times = scheduleTimes(schedule);
+  const even = new Map(times.map((time) => [time, 1]));
+  const listed = schedule.timesOfDay ?? [];
+  const shares = schedule.doseShares;
+  if (times.length < 2 || !shares || shares.length !== listed.length) return even;
+
+  const sums = new Map<string, number>();
+  for (let i = 0; i < listed.length; i++) {
+    if (!String(listed[i]).trim()) continue;
+    const weight = shares[i];
+    if (!(Number.isFinite(weight) && weight > 0)) return even;
+    const key = normalizeTime(listed[i]);
+    sums.set(key, (sums.get(key) ?? 0) + weight);
+  }
+  if (times.some((time) => !sums.has(time))) return even;
+  return new Map(times.map((time) => [time, sums.get(time)!]));
+}
+
+/**
+ * A dose day's amount as it divides across its times, in time order.
+ *
+ * What the plan card and the form say when the split is uneven.
+ */
+export function splitDayDose(schedule: Schedule, dailyMcg: number): { time: string; mcg: number }[] {
+  const shares = timeShares(schedule);
+  const total = [...shares.values()].reduce((sum, w) => sum + w, 0);
+  return [...shares.entries()].map(([time, w]) => ({ time, mcg: (dailyMcg * w) / total }));
+}
+
+/**
+ * Times as typed, with their weights beside them, made fit to store.
+ *
+ * Blanks go, the same time typed twice becomes one carrying both weights, and
+ * the list is sorted with its weights moving alongside. Weights that come out
+ * all equal are dropped, so an even split is stored exactly as it was before
+ * weights existed.
+ */
+export function tidyTimes(
+  times: string[],
+  shares?: number[]): { timesOfDay: string[]; doseShares?: number[] } {
+  const weighted = !!shares && shares.length === times.length;
+  const sums = new Map<string, number>();
+  times.forEach((raw, i) => {
+    const time = raw.trim();
+    if (!time) return;
+    sums.set(time, (sums.get(time) ?? 0) + (weighted ? shares![i] : 1));
+  });
+  const timesOfDay = [...sums.keys()].sort();
+  const weights = timesOfDay.map((time) => sums.get(time)!);
+  const uneven =
+    weighted &&
+    weights.every((w) => Number.isFinite(w) && w > 0) &&
+    weights.some((w) => w !== weights[0]);
+  return uneven ? { timesOfDay, doseShares: weights } : { timesOfDay };
+}
+
 /** How many injections a dose day asks for. Never zero, so it is safe to divide by. */
 export function dosesPerDoseDay(schedule: Schedule): number {
   return schedule.kind === "as-needed" ? 1 : scheduleTimes(schedule).length;
@@ -546,9 +614,45 @@ export function scheduledDailyMcg(protocol: Protocol, atMs: number) {
  */
 export function scheduledDoseMcg(protocol: Protocol, atMs: number) {
   const span = phaseSpanAt(protocol, atMs);
-  const per = dosesPerDoseDay(span?.schedule ?? protocol.schedule);
+  const schedule = span?.schedule ?? protocol.schedule;
+  const per = dosesPerDoseDay(schedule);
   const daily = scheduledDailyMcg(protocol, atMs);
-  return per > 1 ? daily / per : daily;
+  if (per < 2) return daily;
+
+  /*
+   * A scheduled time is asked about at its exact minute, and gets its own
+   * share. Any other moment, such as "now" on the Stock page working out how
+   * long a vial lasts, gets the day's average, which is the right figure for
+   * counting and the one every caller had before shares existed.
+   */
+  const time = exactClockTime(atMs);
+  const shares = schedule.doseShares ? timeShares(schedule) : null;
+  if (time && shares?.has(time)) {
+    const total = [...shares.values()].reduce((sum, w) => sum + w, 0);
+    return (daily * shares.get(time)!) / total;
+  }
+  return daily / per;
+}
+
+/**
+ * The dose for the scheduled time nearest a moment on the same day.
+ *
+ * For the log form, where the moment is when somebody pressed a button and
+ * not a scheduled minute. Logging the evening dose at five past nine should
+ * offer the evening's amount, not the day's average.
+ */
+export function scheduledDoseNearMcg(protocol: Protocol, atMs: number) {
+  const slots = protocolDoseTimesBetween(protocol, startOfLocalDay(atMs), endOfLocalDay(atMs));
+  if (!slots.length) return scheduledDoseMcg(protocol, atMs);
+  const nearest = slots.reduce((a, b) => (Math.abs(b - atMs) < Math.abs(a - atMs) ? b : a));
+  return scheduledDoseMcg(protocol, nearest);
+}
+
+/** "HH:MM" when a moment falls exactly on a minute, which every scheduled time does. */
+function exactClockTime(atMs: number): string | null {
+  const d = new Date(atMs);
+  if (d.getSeconds() !== 0 || d.getMilliseconds() !== 0) return null;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 // ---------------------------------------------------------------------------
