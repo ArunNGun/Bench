@@ -856,10 +856,17 @@ export function openDoseTimesToday(
     opensAt.push(at - earlyWindowMs(before != null ? at - before : null, tolerance));
   });
 
+  /*
+   * Any log from today counts, including one stamped after `nowMs`. The Now
+   * page reads the clock once a minute, so a dose logged with a tap is
+   * usually a few seconds ahead of the `now` it is checked against. Cutting
+   * at `nowMs` left the row standing under its own "logged" message until the
+   * next tick, which read as a tap that had done nothing.
+   */
   const answered = slots.map(() => false);
   const answers = logs
     .map((l) => l.at)
-    .filter((at) => at >= opensAt[0] && at <= nowMs)
+    .filter((at) => at >= opensAt[0] && at <= endOfLocalDay(nowMs))
     .sort((a, b) => a - b);
 
   for (const at of answers) {
