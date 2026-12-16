@@ -1178,6 +1178,14 @@ describe("openDoseTimesToday", () => {
     expect(open([{ at: at(21, 0) }], at(21, 5))).toEqual([at(6), at(21, 1)]);
   });
 
+  it("counts a log stamped a few seconds after the clock it is read against", () => {
+    // The page's clock ticks once a minute. Tapping "Logged" at 06:07:40
+    // against a clock still reading 06:07 left the row up for the rest of
+    // the minute, under its own confirmation.
+    const now = at(6, 7);
+    expect(open([{ at: now + 40_000 }], now)).toEqual([at(21), at(21, 1)]);
+  });
+
   it("takes a skip as an answer", () => {
     expect(open([{ at: at(6, 10), skipped: true }], at(7))).toEqual([at(21), at(21, 1)]);
   });
