@@ -3,7 +3,7 @@ import { useLang, type TranslationKey } from "@/lib/i18n";
 import { splitSlots } from "@/lib/i18n/rich";
 
 import { useMemo, useState } from "react";
-import { Droplet, PackageCheck, Plus, SprayCan, Trash2 } from "lucide-react";
+import { Droplet, PackageCheck, Plus, RotateCcw, SprayCan, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -36,6 +36,8 @@ import {
   vialRemainingMl,
   type SupplyOutlook,
   type VialGroup,
+  canReopen,
+  reopenedState,
 } from "@/lib/calc/inventory";
 import { dosesPerDoseDay, phaseSpanAt, scheduledDoseMcg } from "@/lib/calc/schedule";
 import {
@@ -510,11 +512,26 @@ export default function StockPage() {
                 <span className="text-[13px] text-[var(--muted)]">
                   {findPeptide(custom, v.peptideId)?.name ?? v.peptideId} · {v.strengthMg} mg
                 </span>
+                {/*
+                  The way back from Mark empty, which had none. Pressed on the
+                  wrong row it left deleting the record as the only fix, and
+                  that loses the doses drawn from it as well.
+                */}
+                {canReopen(v) && (
+                  <button
+                    type="button"
+                    onClick={() => updateVial(v.id, { state: reopenedState(v) })}
+                    title={t("stock_back_in_use_tip")}
+                    className="ml-auto inline-flex items-center gap-1 rounded px-2 py-1 text-[12.5px] text-[var(--muted)] hover:text-[var(--ink)]"
+                  >
+                    <RotateCcw size={13} /> {t("stock_back_in_use")}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => removeVial(v.id)}
                   aria-label={t("stock_delete_vial")}
-                  className="ml-auto p-1 text-[var(--faint)] hover:text-[var(--rose)]"
+                  className={`${canReopen(v) ? "" : "ml-auto "}p-1 text-[var(--faint)] hover:text-[var(--rose)]`}
                 >
                   <Trash2 size={14} />
                 </button>

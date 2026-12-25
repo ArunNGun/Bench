@@ -15,6 +15,8 @@ import {
   pickVialForDose,
   reconcileVials,
   returnToVial,
+  canReopen,
+  reopenedState,
   stockFor,
   vialCapacityMcg,
   vialConcentration,
@@ -1251,5 +1253,29 @@ describe("who a group came from", () => {
     ]);
     expect(g[0].supplier).toBe("Peptide Sciences");
     expect(g[0].count).toBe(2);
+  });
+});
+
+describe("bringing back a vial marked empty", () => {
+  it("offers it while something is left", () => {
+    expect(canReopen(vial({ id: "a", state: "finished", drawnMcg: 4000, diluentMl: 2 }))).toBe(true);
+  });
+
+  it("does not offer one that its doses emptied", () => {
+    expect(canReopen(vial({ id: "a", strengthMg: 10, state: "finished", drawnMcg: 10_000 }))).toBe(false);
+  });
+
+  it("does not offer one thrown away, or one still in use", () => {
+    expect(canReopen(vial({ id: "a", state: "discarded", drawnMcg: 0 }))).toBe(false);
+    expect(canReopen(vial({ id: "a", state: "reconstituted", drawnMcg: 0, diluentMl: 2 }))).toBe(false);
+  });
+
+  it("returns a made-up vial to open and an untouched one to sealed", () => {
+    expect(reopenedState(vial({ id: "a", state: "finished", diluentMl: 2 }))).toBe("reconstituted");
+    expect(reopenedState(vial({ id: "a", state: "finished" }))).toBe("sealed");
+  });
+
+  it("returns a pack to open", () => {
+    expect(reopenedState(vial({ id: "a", state: "finished", container: "pack", mgPerTablet: 5 }))).toBe("reconstituted");
   });
 });
