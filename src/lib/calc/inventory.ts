@@ -236,6 +236,31 @@ export function drawFromVial(
 }
 
 /**
+ * Whether a vial marked empty still has something in it to go back to.
+ *
+ * Only for one marked empty by hand. One emptied by its doses has nothing left
+ * to return to, and one thrown away was a decision about the vial rather than
+ * a slip of the finger.
+ */
+export function canReopen(v: Vial): boolean {
+  return v.state === "finished" && (v.drawnMcg ?? 0) < vialCapacityMcg(v) - 1e-6;
+}
+
+/**
+ * The state a vial marked empty by mistake goes back to.
+ *
+ * Reported after ipamorelin was marked empty in place of the CJC beside it,
+ * with no way back but deleting the record. Marking empty changes the state
+ * and nothing else, so restoring the state restores the vial exactly: what was
+ * drawn from it, its water and its dates were never touched. Open when it had
+ * been made up or opened, the rule `returnToVial` already uses, and sealed
+ * otherwise.
+ */
+export function reopenedState(v: Vial): VialState {
+  return v.diluentMl || matchesContainer(v, "pack") ? "reconstituted" : "sealed";
+}
+
+/**
  * Put mass back, for when a logged dose is deleted.
  * Reopens a vial that had been auto-marked finished.
  */
